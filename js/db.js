@@ -111,6 +111,21 @@ class DatabaseService {
     }
   }
 
+  subscribeToNotices(onChange) {
+    if (!this.isConnected || !this.client) return null;
+    try {
+      return this.client
+        .channel('ris-notices-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notices' }, (payload) => {
+          if (typeof onChange === 'function') onChange(payload);
+        })
+        .subscribe();
+    } catch (e) {
+      console.warn('Realtime notices subscription fallback to polling:', e);
+      return null;
+    }
+  }
+
   async saveNotice(notice) {
     if (!this.isConnected) return false;
     try {

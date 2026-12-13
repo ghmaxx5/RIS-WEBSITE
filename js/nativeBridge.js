@@ -1,17 +1,22 @@
-// RIS School App — Native Bridge (Capacitor 6 Hardware & OS Integration)
-// Seamlessly operates in both Web Browsers and Native Android / iOS Containers.
+// RIS School App — Native Bridge (Android WorkManager + NotificationCompat + Capacitor 6)
+// Seamlessly operates in both Web Browsers (Vercel) and Native Android Containers.
 
 class NativeBridge {
   constructor() {
     this.isNative = false;
     this.plugins = {};
     this.hasNotificationPermission = false;
-    this._channelCreated = false;
+    this.permanentlyDenied = false;
+    this.lastSyncEpochMs = 0;
+    this.pendingDeepLink = null;
   }
 
   async init(appInstance) {
     this.app = appInstance;
-    this.isNative = typeof window !== 'undefined' && !!window.Capacitor && window.Capacitor.isNativePlatform();
+    this.isNative =
+      typeof window !== 'undefined' &&
+      !!window.Capacitor &&
+      window.Capacitor.isNativePlatform();
 
     console.log('[NativeBridge] Initializing... Native Platform:', this.isNative);
 
@@ -19,7 +24,9 @@ class NativeBridge {
       await this.initNativePlugins();
       this.setupHardwareBackButton();
       this.setupStatusBar();
-      await this.setupNotifications();
+      this.setupDeepLinking();
+      this.setupAppLifecycle();
+      await this.requestNotificationPermissions();
     } else {
       this.setupWebNotificationFallback();
     }
@@ -54,65 +61,158 @@ class NativeBridge {
   setupHardwareBackButton() {
     try {
       const { App } = this.plugins;
-      if (App) {
-        App.addListener('backButton', () => {
-          // 1. Close open modals first
-          const openModals = document.querySelectorAll('.fixed.inset-0:not(.hidden), #audit-log-drawer:not(.hidden)');
-          if (openModals && openModals.length > 0) {
-            openModals.forEach(m => m.classList.add('hidden'));
-            return;
-          }
+      if (!App) return;
 
-          // 2. Navigate to dashboard if on sub-page
-          if (this.app && this.app.currentPage && this.app.currentPage !== 'dashboard' && this.app.currentPage !== 'login') {
-            window.router.navigate('dashboard');
-            return;
-          }
+      App.addListener('backButton', () => {
+        // 1. Close open dropdowns / menus / modals / drawers first
+        const notifDropdown = document.getElementById('notifications-dropdown');
+        if (notifDropdown && !notifDropdown.classList.contains('hidden')) {
+          notifDropdown.classList.add('hidden');
+          return;
+        }
 
-          // 3. If on dashboard / login, exit app
-          App.exitApp();
-        });
-      }
+        const mobileMenu = document.getElementById('mobile-nav-menu');
+        if (mobileMenu && !mobileMenu.classList.contains('hidden')) {
+          mobileMenu.classList.add('hidden');
+          return;
+        }
+
+        const openOverlays = document.querySelectorAll('.fixed.inset-0:not(.hidden), #audit-log-drawer:not(.hidden)');
+        if (openOverlays && openOverlays.length > 0) {
+          openOverlays.forEach(el => el.classList.add('hidden'));
+          return;
+        }
+
+        // 2. Navigate to dashboard if on sub-page
+        if (this.app && this.app.currentPage && this.app.currentPage !== 'dashboard' && this.app.currentPage !== 'login') {
+          window.router?.navigate('dashboard');
+          return;
+        }
+
+        // 3. On dashboard or login, exit app cleanly
+        App.exitApp();
+      });
     } catch (e) {
       console.warn('[NativeBridge] Back button listener issue:', e);
     }
   }
 
-  async setupNotifications() {
+  setupDeepLinking() {
     try {
-      const { LocalNotifications } = this.plugins;
-      if (!LocalNotifications) return;
+      const { RisNative } = this.plugins;
+      if (!RisNative) return;
 
-      // 1. Request permission FIRST (required on Android 13+ / iOS)
-      const status = await LocalNotifications.requestPermissions();
-      this.hasNotificationPermission = status.display === 'granted';
-      console.log('[NativeBridge] Notification permission:', status.display);
-
-      if (!this.hasNotificationPermission) {
-        console.warn('[NativeBridge] Notification permission denied — notifications will not appear');
-        return;
-      }
-
-      // 2. Create high-importance notification channel (required on Android 8.0+)
-      // Must be created AFTER permission is granted
-      await LocalNotifications.createChannel({
-        id: 'ris_school_notices',
-        name: 'School Notices',
-        description: 'Notices and announcements from Rose International School',
-        importance: 5,    // IMPORTANCE_HIGH — shows heads-up, plays sound, vibrates
-        visibility: 1,    // VISIBILITY_PUBLIC — shows on lockscreen
-        vibration: true,
-        lights: true,
-        lightColor: '#2563EB',
-        sound: null       // null = use default system notification sound
+      RisNative.addListener('deepLinkNavigate', payload => {
+        if (payload?.targetPage) {
+          this.routeToDeepLink(payload.targetPage);
+        }
       });
 
-      this._channelCreated = true;
-      console.log('[NativeBridge] Notification channel created successfully');
-
+      RisNative.checkPendingDeepLink()
+        .then(res => {
+          if (res?.targetPage) {
+            this.routeToDeepLink(res.targetPage);
+          }
+        })
+        .catch(() => {});
     } catch (e) {
-      console.warn('[NativeBridge] Notification setup error:', e);
+      console.warn('[NativeBridge] Deep link setup issue:', e);
     }
+  }
+
+  routeToDeepLink(targetPage) {
+    if (!targetPage) return;
+    const user = window.store?.getCurrentUser();
+    if (user && window.router) {
+      window.router.navigate(targetPage);
+      this.pendingDeepLink = null;
+    } else {
+      this.pendingDeepLink = targetPage;
+    }
+  }
+
+  consumePendingDeepLinkAfterLogin() {
+    if (this.pendingDeepLink && window.router) {
+      const target = this.pendingDeepLink;
+      this.pendingDeepLink = null;
+      window.router.navigate(target);
+      return true;
+    }
+    return false;
+  }
+
+  setupAppLifecycle() {
+    try {
+      const { App } = this.plugins;
+      if (!App) return;
+
+      App.addListener('appStateChange', async ({ isActive }) => {
+        if (isActive) {
+          await this.refreshStatus();
+          if (window.store && window.db?.isConnected) {
+            await window.store.syncNoticesOnce(window.db);
+            await window.store.syncWithCloud(window.db);
+          }
+        }
+      });
+    } catch (e) {
+      console.warn('[NativeBridge] Lifecycle listener issue:', e);
+    }
+  }
+
+  async refreshStatus() {
+    if (!this.isNative) return;
+    try {
+      const { RisNative, LocalNotifications } = this.plugins;
+      if (RisNative) {
+        const status = await RisNative.getStatus();
+        this.hasNotificationPermission = !!status.notificationsAllowed;
+        this.lastSyncEpochMs = status.lastSyncEpochMs || 0;
+        return status;
+      }
+      if (LocalNotifications) {
+        const perm = await LocalNotifications.checkPermissions();
+        this.hasNotificationPermission = perm.display === 'granted';
+      }
+    } catch (e) {
+      console.warn('[NativeBridge] Status refresh issue:', e);
+    }
+    return null;
+  }
+
+  async requestNotificationPermissions() {
+    try {
+      const { RisNative, LocalNotifications } = this.plugins;
+      if (RisNative) {
+        const result = await RisNative.requestNotificationPermission();
+        this.hasNotificationPermission = !!result.granted;
+        this.permanentlyDenied = !!result.permanentlyDenied;
+        console.log('[NativeBridge] RisNative notification permission:', result);
+        return result;
+      }
+
+      if (LocalNotifications) {
+        const status = await LocalNotifications.requestPermissions();
+        this.hasNotificationPermission = status.display === 'granted';
+        return { granted: this.hasNotificationPermission };
+      }
+    } catch (e) {
+      console.warn('[NativeBridge] Notification permission error:', e);
+    }
+    return { granted: false };
+  }
+
+  async openNotificationSettings() {
+    try {
+      const { RisNative } = this.plugins;
+      if (RisNative) {
+        await RisNative.openNotificationSettings();
+        return true;
+      }
+    } catch (e) {
+      console.warn('[NativeBridge] Could not open notification settings:', e);
+    }
+    return false;
   }
 
   setupWebNotificationFallback() {
@@ -121,27 +221,53 @@ class NativeBridge {
     }
   }
 
-  async sendNativeNotification({ title, body }) {
+  async syncNoticeContext({ supabaseUrl, supabaseKey, userId, userRole, classId, knownNoticeIds, deletedNoticeIds }) {
+    if (!this.isNative || !this.plugins.RisNative) return;
     try {
-      // --- Native Android path ---
-      if (this.isNative && this.plugins.LocalNotifications && this._channelCreated) {
-        const notifId = Math.floor(Math.random() * 2147483647); // must fit int32
-        await this.plugins.LocalNotifications.schedule({
-          notifications: [{
-            id: notifId,
-            title: title || 'RIS School',
-            body: body || '',
-            channelId: 'ris_school_notices',
-            schedule: { at: new Date(Date.now() + 300) }, // 300ms from now
-            ongoing: false,
-            autoCancel: true
-          }]
+      await this.plugins.RisNative.syncNoticeContext({
+        supabaseUrl: supabaseUrl || '',
+        supabaseKey: supabaseKey || '',
+        userId: userId || '',
+        userRole: userRole || '',
+        classId: classId || '',
+        knownNoticeIds: Array.isArray(knownNoticeIds) ? knownNoticeIds : [],
+        deletedNoticeIds: Array.isArray(deletedNoticeIds) ? deletedNoticeIds : []
+      });
+    } catch (e) {
+      console.warn('[NativeBridge] Context sync error:', e);
+    }
+  }
+
+  async sendNativeNotification({ id, title, body, priority = 'normal', authorName = 'RIS Faculty', targetAudience = 'Whole School' }) {
+    try {
+      if (this.isNative && this.plugins.RisNative) {
+        const res = await this.plugins.RisNative.showNoticeNotification({
+          id: id || `notice-${Date.now()}`,
+          title: title || 'RIS School Notice',
+          body: body || '',
+          priority,
+          authorName,
+          targetAudience
         });
-        console.log('[NativeBridge] Native notification scheduled, id:', notifId);
+        this.hasNotificationPermission = !!res.notificationsAllowed;
+        return !!res.posted;
+      }
+
+      if (this.isNative && this.plugins.LocalNotifications) {
+        await this.plugins.LocalNotifications.schedule({
+          notifications: [
+            {
+              id: Math.floor(Math.random() * 2147483647),
+              title: title || 'RIS School',
+              body: body || '',
+              ongoing: false,
+              autoCancel: true
+            }
+          ]
+        });
         return true;
       }
 
-      // --- Browser fallback ---
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification(title || 'RIS School', {
           body: body || '',
@@ -149,11 +275,34 @@ class NativeBridge {
         });
         return true;
       }
-
     } catch (e) {
-      console.warn('[NativeBridge] Notification send error:', e);
+      console.warn('[NativeBridge] Notification dispatch error:', e);
     }
     return false;
+  }
+
+  async sendTestNotification() {
+    if (this.isNative && !this.hasNotificationPermission) {
+      const perm = await this.requestNotificationPermissions();
+      if (!perm.granted) {
+        if (perm.permanentlyDenied) {
+          await this.openNotificationSettings();
+        }
+        return false;
+      }
+    } else if (!this.isNative && 'Notification' in window && Notification.permission === 'default') {
+      const p = await Notification.requestPermission();
+      this.hasNotificationPermission = p === 'granted';
+    }
+
+    return this.sendNativeNotification({
+      id: `test-${Date.now()}`,
+      title: '🔔 RIS School Alert Test',
+      body: 'Notifications & sound are working properly in the notification shade!',
+      priority: 'important',
+      authorName: 'RIS School App',
+      targetAudience: 'Device Check'
+    });
   }
 
   async triggerHaptic(type = 'light') {

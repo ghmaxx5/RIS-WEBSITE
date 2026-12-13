@@ -5,13 +5,38 @@ const STORAGE_KEY = 'ris_school_app_data_v4.6';
 
 class Store {
   constructor() {
-    this.data = this.loadData();
+    this.listeners = [];
     this.currentUserId = localStorage.getItem('ris_current_user_id') || null;
     this.adminSessionActive = localStorage.getItem('ris_admin_session_active') === 'true';
-    this.listeners = [];
     // Persist deleted notice IDs across reloads so background sync NEVER re-adds them
     const raw = localStorage.getItem('ris_deleted_notice_ids');
     this.pendingDeletedNotices = new Set(raw ? JSON.parse(raw) : []);
+    // Persist known notice IDs (IDs only, never notice bodies) to avoid duplicate alerts
+    const rawKnown = localStorage.getItem('ris_known_notice_ids');
+    this.hasSeededKnownNotices = rawKnown !== null;
+    this.knownNoticeIds = new Set(rawKnown ? JSON.parse(rawKnown) : []);
+    this.data = this.loadData();
+  }
+
+  persistKnownNoticeIds() {
+    const trimmed = [...this.knownNoticeIds].slice(-250);
+    this.knownNoticeIds = new Set(trimmed);
+    localStorage.setItem('ris_known_notice_ids', JSON.stringify(trimmed));
+  }
+
+  syncNativeContext() {
+    if (typeof window === 'undefined' || !window.nativeBridge?.syncNoticeContext) return;
+    const user = this.getCurrentUser();
+    const cfg = window.db?.config || {};
+    window.nativeBridge.syncNoticeContext({
+      supabaseUrl: cfg.url || '',
+      supabaseKey: cfg.key || '',
+      userId: user?.id || '',
+      userRole: user?.role || '',
+      classId: user?.classId || '',
+      knownNoticeIds: [...this.knownNoticeIds],
+      deletedNoticeIds: [...this.pendingDeletedNotices]
+    });
   }
 
   loadData() {
@@ -95,25 +120,49 @@ class Store {
         // NEVER re-add any notice that was locally deleted
         .filter(n => !this.pendingDeletedNotices.has(n.id));
 
-      const previousIds = new Set(this.data.notices.map(n => n.id));
-      const isInitial = this.data.notices.length === 0;
+      const hasChanges = JSON.stringify(this.data.notices) !== JSON.stringify(mappedList);
+      const currentUser = this.getCurrentUser();
 
-      if (JSON.stringify(this.data.notices) !== JSON.stringify(mappedList)) {
-        // Trigger native push notification on mobile when another user posts a notice
-        if (!isInitial && typeof window !== 'undefined' && window.nativeBridge) {
-          const currentUser = this.getCurrentUser();
-          const incomingNew = mappedList.filter(n => !previousIds.has(n.id) && (!currentUser || n.authorId !== currentUser.id));
-          incomingNew.forEach(n => {
-            window.nativeBridge.sendNativeNotification({
-              title: (n.priority === 'urgent' ? '🚨 URGENT: ' : '📢 ') + n.title,
-              body: n.content
-            });
+      if (!this.hasSeededKnownNotices) {
+        mappedList.forEach(n => this.knownNoticeIds.add(n.id));
+        this.hasSeededKnownNotices = true;
+        this.persistKnownNoticeIds();
+      } else if (typeof window !== 'undefined' && window.nativeBridge) {
+        const incomingNew = mappedList.filter(n => {
+          if (this.knownNoticeIds.has(n.id)) return false;
+          if (currentUser && n.authorId === currentUser.id) return false;
+          if (currentUser && currentUser.role === 'student') {
+            return (
+              n.targetAudience === 'Whole School' ||
+              n.targetAudience === currentUser.classId ||
+              n.targetAudience === `Class ${currentUser.classId}`
+            );
+          }
+          return true;
+        });
+
+        incomingNew.forEach(n => {
+          window.nativeBridge.sendNativeNotification({
+            id: n.id,
+            title: (n.priority === 'urgent' ? '🚨 URGENT: ' : (n.priority === 'important' ? '⚡ ' : '📢 ')) + n.title,
+            body: n.content,
+            priority: n.priority,
+            authorName: n.authorName,
+            targetAudience: n.targetAudience
           });
-        }
+        });
 
+        if (incomingNew.length > 0 || mappedList.some(n => !this.knownNoticeIds.has(n.id))) {
+          mappedList.forEach(n => this.knownNoticeIds.add(n.id));
+          this.persistKnownNoticeIds();
+        }
+      }
+
+      if (hasChanges) {
         this.data.notices = mappedList;
         this.saveData();
       }
+      this.syncNativeContext();
     } catch (e) {
       console.warn("Notice sync failed:", e);
     }
@@ -243,6 +292,7 @@ class Store {
 
     this.currentUserId = userId;
     localStorage.setItem('ris_current_user_id', userId);
+    this.syncNativeContext();
     this.notifyListeners();
     return { success: true, user: targetUser };
   }
@@ -257,6 +307,7 @@ class Store {
 
     this.currentUserId = userId;
     localStorage.setItem('ris_current_user_id', userId);
+    this.syncNativeContext();
     this.notifyListeners();
     return { success: true, user: targetUser };
   }
@@ -266,6 +317,7 @@ class Store {
     this.adminSessionActive = true;
     localStorage.setItem('ris_current_user_id', 'admin-1');
     localStorage.setItem('ris_admin_session_active', 'true');
+    this.syncNativeContext();
     this.notifyListeners();
   }
 
@@ -274,6 +326,7 @@ class Store {
     this.adminSessionActive = false;
     localStorage.removeItem('ris_current_user_id');
     localStorage.removeItem('ris_admin_session_active');
+    this.syncNativeContext();
     this.notifyListeners();
   }
 
@@ -389,7 +442,11 @@ class Store {
       readBy: [user.id]
     };
     this.data.notices.unshift(newNotice);
+    this.knownNoticeIds.add(newNotice.id);
+    this.hasSeededKnownNotices = true;
+    this.persistKnownNoticeIds();
     this.saveData();
+    this.syncNativeContext();
     return newNotice;
   }
 
@@ -407,6 +464,7 @@ class Store {
     localStorage.setItem('ris_deleted_notice_ids', JSON.stringify([...this.pendingDeletedNotices]));
     this.data.notices = this.data.notices.filter(n => n.id !== noticeId);
     this.saveData();
+    this.syncNativeContext();
     return true;
   }
 

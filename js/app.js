@@ -29,14 +29,18 @@ class App {
     // 1. Render immediately so screen is NEVER blank on launch
     this.render();
 
-    // 2. Initialize Native Mobile Bridge
-    nativeBridge.init(this).catch(e => console.warn("Native bridge init exception:", e));
+    // 2. Initialize Native Mobile Bridge before initial sync so context & permissions are ready
+    await nativeBridge.init(this).catch(e => console.warn("Native bridge init exception:", e));
+    store.syncNativeContext();
 
-    // 3. Initial cloud sync (notices once, and attendance/leaves/users)
+    // 3. Initial cloud sync + Supabase Realtime live listener
     if (db.isConnected) {
       try {
         await store.syncNoticesOnce(db);
         await store.syncWithCloud(db);
+        db.subscribeToNotices(() => {
+          store.syncNoticesOnce(db);
+        });
       } catch (e) {
         console.warn("Initial sync issue:", e);
       }
@@ -189,7 +193,9 @@ class App {
       const select = document.getElementById('login-student-select');
       if (select && select.value) {
         store.setCurrentUser(select.value);
-        window.router.navigate('dashboard');
+        if (!nativeBridge.consumePendingDeepLinkAfterLogin()) {
+          window.router.navigate('dashboard');
+        }
         this.showToast("Signed in as Student!", "success");
       }
     };
@@ -198,7 +204,9 @@ class App {
       const select = document.getElementById('login-teacher-select');
       if (select && select.value) {
         store.setCurrentUser(select.value);
-        window.router.navigate('dashboard');
+        if (!nativeBridge.consumePendingDeepLinkAfterLogin()) {
+          window.router.navigate('dashboard');
+        }
         this.showToast("Signed in as Teacher!", "success");
       }
     };
@@ -209,12 +217,41 @@ class App {
       const res = store.setCurrentUser('admin-1', pin);
 
       if (res.success) {
-        window.router.navigate('dashboard');
+        if (!nativeBridge.consumePendingDeepLinkAfterLogin()) {
+          window.router.navigate('dashboard');
+        }
         this.showToast("Admin Authenticated Successfully!", "success");
       } else {
         alert(res.error);
         this.showToast(res.error, "danger");
       }
+    };
+
+    // --- NATIVE NOTIFICATION CONTROLS ---
+    window.handleEnableNativeNotifications = async () => {
+      const perm = await nativeBridge.requestNotificationPermissions();
+      if (perm.granted) {
+        this.showToast("Android notifications enabled with sound!", "success");
+      } else if (perm.permanentlyDenied) {
+        await nativeBridge.openNotificationSettings();
+      } else {
+        this.showToast("Please allow notifications to receive school alerts.", "warning");
+      }
+      this.render();
+    };
+
+    window.handleTestNativeNotification = async () => {
+      const sent = await nativeBridge.sendTestNotification();
+      if (sent) {
+        this.showToast("Test alert sent to your notification shade!", "success");
+      } else {
+        this.showToast("Enable notification permission first.", "warning");
+      }
+      this.render();
+    };
+
+    window.handleOpenNotificationSettings = async () => {
+      await nativeBridge.openNotificationSettings();
     };
 
     window.handleLogout = () => {
@@ -241,6 +278,8 @@ class App {
 
       if (connected || db.isConnected) {
         this.showToast("Connected to Cloud Database! Syncing...", "success");
+        store.syncNativeContext();
+        await store.syncNoticesOnce(db);
         await store.syncWithCloud(db);
       } else if (url || key) {
         this.showToast("Could not connect to Supabase. Check URL and Key.", "danger");
@@ -356,8 +395,12 @@ class App {
       nativeBridge.triggerHaptic('medium');
       if (newNotice.priority === 'urgent' || newNotice.priority === 'important') {
         nativeBridge.sendNativeNotification({
+          id: newNotice.id,
           title: `🚨 RIS Notice: ${newNotice.title}`,
-          body: newNotice.content
+          body: newNotice.content,
+          priority: newNotice.priority,
+          authorName: newNotice.authorName,
+          targetAudience: newNotice.targetAudience
         });
       }
 

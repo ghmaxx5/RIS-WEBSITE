@@ -116,6 +116,31 @@ export function renderNavbar() {
                       </div>
                     `).join('')}
                   </div>
+
+                  ${typeof window !== 'undefined' && window.nativeBridge?.isNative ? `
+                    <div class="mt-3 pt-3 border-t border-slate-700 flex items-center justify-between gap-2 text-[11px]">
+                      ${window.nativeBridge.hasNotificationPermission ? `
+                        <span class="text-emerald-400 font-bold flex items-center gap-1">
+                          <i class="ph-bold ph-check-circle"></i> Sound & Shade On
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                          <button type="button" onclick="window.handleTestNativeNotification()" class="px-2.5 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 text-blue-200 font-bold border border-blue-500/40">
+                            Test Alert
+                          </button>
+                          <button type="button" onclick="window.handleOpenNotificationSettings()" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold border border-slate-600">
+                            Settings
+                          </button>
+                        </div>
+                      ` : `
+                        <span class="text-amber-400 font-bold flex items-center gap-1">
+                          <i class="ph-bold ph-warning"></i> Alerts Off
+                        </span>
+                        <button type="button" onclick="window.handleEnableNativeNotifications()" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold">
+                          Enable Alerts
+                        </button>
+                      `}
+                    </div>
+                  ` : ''}
                 </div>
               </div>
 

@@ -307,6 +307,10 @@ h1, h2, h3, h4, h5, h6 {
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18);
 }
 
+.hidden {
+  display: none;
+}
+
 /* Native Mobile Safe Area Insets (Notches & Gesture Bars) */
 @supports (padding-top: env(safe-area-inset-top)) {
   body {

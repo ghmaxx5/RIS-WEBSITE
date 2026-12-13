@@ -4,4 +4,8 @@
     <string name="title_activity_main">RIS School App</string>
     <string name="package_name">com.risschool.portal</string>
     <string name="custom_url_scheme">com.risschool.portal</string>
+    <string name="channel_general_name">School Announcements</string>
+    <string name="channel_general_desc">Notices and announcements from Rose International School</string>
+    <string name="channel_urgent_name">Urgent School Alerts</string>
+    <string name="channel_urgent_desc">High-priority urgent alerts and important school notices</string>
 </resources>
