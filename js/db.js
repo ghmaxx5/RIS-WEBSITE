@@ -1,12 +1,14 @@
 // RIS School — Cloud Database Client (Full Two-Way Supabase Sync)
 
-const DEFAULT_SUPABASE_URL = "https://mqrytfngbnwxolatcnng.supabase.co";
-const DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1xcnl0Zm5nYm53eG9sYXRjbm5nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwODE5ODIsImV4cCI6MjEwMzY1Nzk4Mn0.iZAgRly0aglUMmW8-o3EXyJVb282ifMa-7xZt_RlpEs";
+const DEFAULT_SUPABASE_URL = "https://lkfadbzppxypxfdlepkl.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_4daF2w1rRyvUWxA5_l7--w_DIQcOo-g";
+const RETIRED_SUPABASE_HOSTS = ["mqrytfngbnwxolatcnng.supabase.co"];
 
 class DatabaseService {
   constructor() {
     this.client = null;
     this.isConnected = false;
+    this.lastSyncOk = null;
     this.config = this.loadConfig();
     
     if (this.config.url && this.config.key) {
@@ -19,7 +21,12 @@ class DatabaseService {
       const saved = localStorage.getItem('ris_db_credentials');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.url && parsed.key) return parsed;
+        const isRetired = parsed.url && RETIRED_SUPABASE_HOSTS.some(h => parsed.url.includes(h));
+        if (isRetired) {
+          localStorage.removeItem('ris_db_credentials');
+        } else if (parsed.url && parsed.key) {
+          return parsed;
+        }
       }
     } catch (e) {
       // ignore
@@ -105,8 +112,11 @@ class DatabaseService {
     try {
       const { data, error } = await this.client.from('notices').select('*').order('created_at', { ascending: false });
       if (error) throw error;
+      this.lastSyncOk = true;
       return data;
     } catch (e) {
+      this.lastSyncOk = false;
+      console.error("Error fetching notices from Supabase:", e);
       return null;
     }
   }
@@ -141,9 +151,15 @@ class DatabaseService {
         created_at: notice.createdAt,
         read_by: notice.readBy || []
       });
-      if (error) console.error("Error upserting notice in Supabase:", error);
+      if (error) {
+        this.lastSyncOk = false;
+        console.error("Error upserting notice in Supabase:", error);
+      } else {
+        this.lastSyncOk = true;
+      }
       return !error;
     } catch (e) {
+      this.lastSyncOk = false;
       console.error("Exception in saveNotice:", e);
       return false;
     }

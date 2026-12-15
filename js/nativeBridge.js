@@ -221,7 +221,7 @@ class NativeBridge {
     }
   }
 
-  async syncNoticeContext({ supabaseUrl, supabaseKey, userId, userRole, classId, knownNoticeIds, deletedNoticeIds }) {
+  async syncNoticeContext({ supabaseUrl, supabaseKey, userId, userRole, classId, hasSeeded, knownNoticeIds, deletedNoticeIds }) {
     if (!this.isNative || !this.plugins.RisNative) return;
     try {
       await this.plugins.RisNative.syncNoticeContext({
@@ -230,6 +230,7 @@ class NativeBridge {
         userId: userId || '',
         userRole: userRole || '',
         classId: classId || '',
+        hasSeeded: !!hasSeeded,
         knownNoticeIds: Array.isArray(knownNoticeIds) ? knownNoticeIds : [],
         deletedNoticeIds: Array.isArray(deletedNoticeIds) ? deletedNoticeIds : []
       });

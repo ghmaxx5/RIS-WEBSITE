@@ -34,6 +34,7 @@ class Store {
       userId: user?.id || '',
       userRole: user?.role || '',
       classId: user?.classId || '',
+      hasSeeded: !!this.hasSeededKnownNotices,
       knownNoticeIds: [...this.knownNoticeIds],
       deletedNoticeIds: [...this.pendingDeletedNotices]
     });

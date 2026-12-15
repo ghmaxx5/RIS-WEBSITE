@@ -190,6 +190,7 @@ public class RisNativePlugin extends Plugin {
         prefs.setUserContext(userId, userRole, classId);
 
         JSArray knownArr = call.getArray("knownNoticeIds");
+        boolean hasSeeded = Boolean.TRUE.equals(call.getBoolean("hasSeeded", false));
         if (knownArr != null) {
             List<String> knownList = new ArrayList<>();
             for (int i = 0; i < knownArr.length(); i++) {
@@ -198,7 +199,11 @@ public class RisNativePlugin extends Plugin {
             }
             if (!knownList.isEmpty()) {
                 prefs.mergeSeenNoticeIds(knownList);
+            } else if (hasSeeded) {
+                prefs.setSeededInitialNotices(true);
             }
+        } else if (hasSeeded) {
+            prefs.setSeededInitialNotices(true);
         }
 
         JSArray deletedArr = call.getArray("deletedNoticeIds");

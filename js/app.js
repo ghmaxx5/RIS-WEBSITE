@@ -26,8 +26,15 @@ class App {
     this.setupGlobalHandlers();
     this.setupMidnightRolloverCheck();
     
-    // 1. Render immediately so screen is NEVER blank on launch
+    // 1. Render immediately and subscribe before async sync so initial cloud notices update the UI
     this.render();
+    store.subscribe(() => {
+      const activeEl = document.activeElement;
+      const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
+      if (!isTyping) {
+        this.render();
+      }
+    });
 
     // 2. Initialize Native Mobile Bridge before initial sync so context & permissions are ready
     await nativeBridge.init(this).catch(e => console.warn("Native bridge init exception:", e));
@@ -53,14 +60,6 @@ class App {
         await store.syncWithCloud(db);
       }
     }, 10000);
-
-    store.subscribe(() => {
-      const activeEl = document.activeElement;
-      const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
-      if (!isTyping) {
-        this.render();
-      }
-    });
   }
 
   setupMidnightRolloverCheck() {
@@ -133,6 +132,8 @@ class App {
       this.currentPage = 'login';
     } else if (window.location.hash) {
       this.currentPage = window.location.hash.replace('#', '');
+    } else {
+      this.currentPage = 'dashboard';
     }
   }
 
@@ -281,6 +282,7 @@ class App {
         store.syncNativeContext();
         await store.syncNoticesOnce(db);
         await store.syncWithCloud(db);
+        db.subscribeToNotices(() => store.syncNoticesOnce(db));
       } else if (url || key) {
         this.showToast("Could not connect to Supabase. Check URL and Key.", "danger");
       } else {
@@ -388,9 +390,7 @@ class App {
         return;
       }
 
-      if (db.isConnected) {
-        await db.saveNotice(newNotice);
-      }
+      const synced = db.isConnected ? await db.saveNotice(newNotice) : false;
 
       nativeBridge.triggerHaptic('medium');
       if (newNotice.priority === 'urgent' || newNotice.priority === 'important') {
@@ -405,7 +405,11 @@ class App {
       }
 
       window.closeNoticeModal();
-      this.showToast("Announcement published & synced to cloud!", "success");
+      if (synced) {
+        this.showToast("Announcement published & synced to cloud!", "success");
+      } else {
+        this.showToast("Saved locally, but cloud sync failed! Check internet or DB Config.", "warning");
+      }
       this.render();
     };
 
@@ -590,10 +594,15 @@ class App {
         return;
       }
 
-      if (db.isConnected) {
-        await db.saveAttendance(classId, dateStr, "Daily Morning Register", currentUser.name, this.attendanceState);
-      }
-      this.showToast(`Morning attendance for Class ${classId} saved & synced to cloud!`, "success");
+      const synced = db.isConnected
+        ? await db.saveAttendance(classId, dateStr, "Daily Morning Register", currentUser.name, this.attendanceState)
+        : false;
+      this.showToast(
+        synced
+          ? `Morning attendance for Class ${classId} saved & synced to cloud!`
+          : `Saved locally for Class ${classId}, but cloud sync failed!`,
+        synced ? "success" : "warning"
+      );
     };
 
     window.toggleAuditLogDrawer = () => {
@@ -652,12 +661,15 @@ class App {
         return;
       }
 
-      if (db.isConnected) {
-        await db.saveLeaveRequest(newLeave);
-      }
+      const synced = db.isConnected ? await db.saveLeaveRequest(newLeave) : false;
 
       window.closeLeaveModal();
-      this.showToast("Leave application submitted & synced to cloud!", "success");
+      this.showToast(
+        synced
+          ? "Leave application submitted & synced to cloud!"
+          : "Saved locally, but cloud sync failed!",
+        synced ? "success" : "warning"
+      );
       this.render();
     };
 
@@ -670,8 +682,8 @@ class App {
 
       const updatedLeave = store.reviewLeaveRequest(leaveId, 'approved', 'Approved by Principal.');
       if (updatedLeave) {
-        if (db.isConnected) await db.saveLeaveRequest(updatedLeave);
-        this.showToast("Leave request approved!", "success");
+        const synced = db.isConnected ? await db.saveLeaveRequest(updatedLeave) : false;
+        this.showToast(synced ? "Leave request approved!" : "Approved locally (cloud sync failed).", synced ? "success" : "warning");
         this.render();
       } else {
         this.showToast("Permission denied: Admin approval required.", "danger");
@@ -687,8 +699,8 @@ class App {
 
       const updatedLeave = store.reviewLeaveRequest(leaveId, 'rejected', 'Rejected by Principal.');
       if (updatedLeave) {
-        if (db.isConnected) await db.saveLeaveRequest(updatedLeave);
-        this.showToast("Leave request rejected.", "warning");
+        const synced = db.isConnected ? await db.saveLeaveRequest(updatedLeave) : false;
+        this.showToast(synced ? "Leave request rejected." : "Rejected locally (cloud sync failed).", "warning");
         this.render();
       } else {
         this.showToast("Permission denied: Admin approval required.", "danger");

@@ -28,9 +28,9 @@ public final class NoticeSyncPrefs {
     private static final String KEY_PENDING_PAGE = "pending_deep_link_page";
     private static final String KEY_PENDING_NOTICE_ID = "pending_deep_link_notice_id";
 
-    public static final String DEFAULT_SUPABASE_URL = "https://mqrytfngbnwxolatcnng.supabase.co";
-    public static final String DEFAULT_SUPABASE_KEY =
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1xcnl0Zm5nYm53eG9sYXRjbm5nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwODE5ODIsImV4cCI6MjEwMzY1Nzk4Mn0.iZAgRly0aglUMmW8-o3EXyJVb282ifMa-7xZt_RlpEs";
+    public static final String DEFAULT_SUPABASE_URL = "https://lkfadbzppxypxfdlepkl.supabase.co";
+    public static final String DEFAULT_SUPABASE_KEY = "sb_publishable_4daF2w1rRyvUWxA5_l7--w_DIQcOo-g";
+    private static final String RETIRED_SUPABASE_HOST = "mqrytfngbnwxolatcnng.supabase.co";
 
     private static final int MAX_TRACKED_IDS = 250;
 
@@ -42,11 +42,17 @@ public final class NoticeSyncPrefs {
 
     public String getSupabaseUrl() {
         String url = prefs.getString(KEY_SUPABASE_URL, DEFAULT_SUPABASE_URL);
-        if (url == null || url.trim().isEmpty()) return DEFAULT_SUPABASE_URL;
+        if (url == null || url.trim().isEmpty() || url.contains(RETIRED_SUPABASE_HOST)) {
+            return DEFAULT_SUPABASE_URL;
+        }
         return url.trim().replaceAll("/+$", "");
     }
 
     public String getSupabaseKey() {
+        String url = prefs.getString(KEY_SUPABASE_URL, "");
+        if (url != null && url.contains(RETIRED_SUPABASE_HOST)) {
+            return DEFAULT_SUPABASE_KEY;
+        }
         String key = prefs.getString(KEY_SUPABASE_KEY, DEFAULT_SUPABASE_KEY);
         if (key == null || key.trim().isEmpty()) return DEFAULT_SUPABASE_KEY;
         return key.trim();
@@ -54,11 +60,11 @@ public final class NoticeSyncPrefs {
 
     public void setSupabaseConfig(String url, String key) {
         SharedPreferences.Editor editor = prefs.edit();
-        if (url != null && url.trim().startsWith("https://")) {
+        if (url != null && url.trim().startsWith("https://") && !url.contains(RETIRED_SUPABASE_HOST)) {
             editor.putString(KEY_SUPABASE_URL, url.trim().replaceAll("/+$", ""));
-        }
-        if (key != null && !key.trim().isEmpty()) {
-            editor.putString(KEY_SUPABASE_KEY, key.trim());
+            if (key != null && !key.trim().isEmpty()) {
+                editor.putString(KEY_SUPABASE_KEY, key.trim());
+            }
         }
         editor.apply();
     }
@@ -96,10 +102,12 @@ public final class NoticeSyncPrefs {
     }
 
     public synchronized void mergeSeenNoticeIds(List<String> ids) {
-        if (ids == null || ids.isEmpty()) return;
-        Set<String> merged = new LinkedHashSet<>(ids);
-        merged.addAll(readIdSet(KEY_SEEN_IDS));
-        writeIdSet(KEY_SEEN_IDS, merged);
+        if (ids == null) return;
+        if (!ids.isEmpty()) {
+            Set<String> merged = new LinkedHashSet<>(ids);
+            merged.addAll(readIdSet(KEY_SEEN_IDS));
+            writeIdSet(KEY_SEEN_IDS, merged);
+        }
         prefs.edit().putBoolean(KEY_SEEDED, true).apply();
     }
 

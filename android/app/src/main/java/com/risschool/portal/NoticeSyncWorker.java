@@ -48,7 +48,9 @@ public class NoticeSyncWorker extends Worker {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
             conn.setRequestProperty("apikey", anonKey);
-            conn.setRequestProperty("Authorization", "Bearer " + anonKey);
+            if (!anonKey.startsWith("sb_")) {
+                conn.setRequestProperty("Authorization", "Bearer " + anonKey);
+            }
             conn.setRequestProperty("Accept", "application/json");
 
             int code = conn.getResponseCode();
